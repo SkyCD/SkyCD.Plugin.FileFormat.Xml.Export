@@ -1,71 +1,75 @@
-using System.Linq;
-using System.Xml.Linq;
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
-using SkyCD.Documents;
-using SkyCD.Documents.Collections;
-using SkyCD.Documents.Enum;
-using SkyCD.Plugin.Runtime.Managers;
-using SkyCD.Presentation.Catalog;
+using System.Xml.Linq;
+using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
+using SkyCD.Plugin.FileFormat.Xml.Export.Models;
+using SkyCD.SDK.Capabilities.Catalog;
 using SkyCD.SDK.Capabilities.FileFormats;
-using SkyCD.TestSupport;
 using Xunit;
 
 namespace SkyCD.Plugin.FileFormat.Xml.Export.Tests;
 
-public sealed class ExportFormatTests
+public sealed class ExportFormatTests : IDisposable
 {
+    private readonly DirectoryInfo workspace = Directory.CreateTempSubdirectory("skycd-xml-export-");
+
+    public void Dispose() => workspace.Delete(recursive: true);
+
     [Theory]
-    [InlineData("skycd-xml-catalog", "Broken_X_Database")]
-    [InlineData("skycd-xml-list", "ItemList")]
-    public async Task ExportingXmlUsesTheFormatSelectedInThePicker(string formatId, string rootName)
+    [InlineData(true, "skycd-xml-catalog", "Broken_X_Database")]
+    [InlineData(false, "skycd-xml-list", "ItemList")]
+    public async Task ExportsBothXmlShapesAndClosesOutput(bool catalog, string formatId, string rootName)
     {
-        var service = new FormatExportTestWriter(new FileFormatManager(
-            [new XmlCatalogExportPlugin(), new XmlListExportPlugin()]));
-        using var workspace = new TestWorkspace();
-        var target = workspace.GetPath("export.xml");
+        IFileExporter plugin = catalog ? new XmlCatalogExportPlugin() : new XmlListExportPlugin();
+        var path = Path.Combine(workspace.FullName, "export.xml");
+        Assert.IsNotAssignableFrom<IFileReader>(plugin);
+        Assert.Equal(formatId, plugin.SupportedFormat.FormatId);
+        Assert.False(plugin.SupportedFormat.CanRead);
 
-        await service.ExportAsync(target, formatId, BuildDocuments(), []);
-
+        var length = await plugin.WriteAsync(path, BuildRecords().ToAsyncEnumerable());
+        await using var target = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Equal(target.Length, length);
         Assert.Equal(rootName, XDocument.Load(target).Root?.Name.LocalName);
     }
 
     [Fact]
-    public async Task ExportCatalogXml_WritesMediaAsDiskWithItsChildren()
+    public async Task CatalogPreservesRootAndSiblingInputOrderWithMediaAsDisk()
     {
-        var service = new FormatExportTestWriter(new FileFormatManager([new XmlCatalogExportPlugin()]));
-        using var workspace = new TestWorkspace();
-        var target = workspace.GetPath("catalog.xml");
-        CatalogDocument[] documents =
+        CatalogRecord[] records =
         [
-            new() { Id = "volume", Name = "Photo Archive", Type = CatalogDocumentType.Media, Size = 123 },
-            new() { Id = "photo", ParentId = "volume", Name = "été.jpg", Type = CatalogDocumentType.File, Size = 123 }
+            new("volume", "Photo Archive", CatalogRecordKind.Media) { Size = 123 },
+            new("z", "été.jpg", CatalogRecordKind.File) { ParentId = "volume", Size = 123 },
+            new("a", "ก่อน.jpg", CatalogRecordKind.File) { ParentId = "volume" },
+            new("root", "Other folder", CatalogRecordKind.Folder)
         ];
-
-        await service.ExportAsync(target, "skycd-xml-catalog", documents, []);
+        var target = Path.Combine(workspace.FullName, "catalog.xml");
+        await new XmlCatalogExportPlugin().WriteAsync(target, records.ToAsyncEnumerable());
 
         var root = XDocument.Load(target).Root!;
-        Assert.Equal("Broken_X_Database", root.Name.LocalName);
+        Assert.Equal(["Disk", "Folder"], root.Elements().Select(element => element.Name.LocalName));
         var disk = Assert.Single(root.Elements("Disk"));
         Assert.Equal("Photo Archive", (string?)disk.Attribute("Name"));
-        Assert.Equal("été.jpg", (string?)Assert.Single(disk.Elements("File")).Attribute("Name"));
+        Assert.Equal(["été.jpg", "ก่อน.jpg"], disk.Elements("File").Select(file => (string?)file.Attribute("Name")));
     }
 
     [Fact]
-    public async Task DesktopXmlExportsIncludeEntryProperties()
+    public async Task BothXmlFormatsPreserveEntryMetadataAndModificationTime()
     {
         const string dimensions = "4000 × 3000";
-        var service = new FormatExportTestWriter(new FileFormatManager(
-            [new XmlListExportPlugin(), new XmlCatalogExportPlugin()]));
-        using var workspace = new TestWorkspace();
-        var documents = BuildDocuments();
-        documents[1].Properties["Dimensions"] = dimensions;
-
-        var list = workspace.GetPath("list.xml");
-        var catalog = workspace.GetPath("catalog.xml");
-        await service.ExportAsync(list, "skycd-xml-list", documents, []);
-        await service.ExportAsync(catalog, "skycd-xml-catalog", documents, []);
+        const string timestamp = "2024-07-14T09:30:45Z";
+        var records = BuildRecords();
+        records[1] = records[1] with
+        {
+            Properties = new Dictionary<string, object?> { ["Dimensions"] = dimensions, ["lastwritetime"] = timestamp }
+        };
+        var list = Path.Combine(workspace.FullName, "list.xml");
+        var catalog = Path.Combine(workspace.FullName, "catalog.xml");
+        await new XmlListExportPlugin().WriteAsync(list, records.ToAsyncEnumerable());
+        await new XmlCatalogExportPlugin().WriteAsync(catalog, records.ToAsyncEnumerable());
 
         var listXml = XDocument.Load(list);
         var catalogXml = XDocument.Load(catalog);
@@ -76,78 +80,111 @@ public sealed class ExportFormatTests
         Assert.Equal(dimensions, (string?)metadata.Attribute("Value"));
         Assert.DoesNotContain(catalogXml.Descendants("Metadata"),
             item => (string?)item.Attribute("Name") == "properties");
+        Assert.Equal(timestamp, Assert.Single(listXml.Descendants("Modified")).Value);
+        Assert.Equal(timestamp, (string?)Assert.Single(catalogXml.Descendants("File")).Attribute("Date"));
     }
 
     [Fact]
-    public async Task DesktopXmlListExportWritesOneSizePerItem()
+    public async Task ListKeepsInputOrderAndWritesOneSizePerItem()
     {
-        var service = new FormatExportTestWriter(new FileFormatManager([new XmlListExportPlugin()]));
-        using var workspace = new TestWorkspace();
-        var target = workspace.GetPath("list.xml");
-
-        await service.ExportAsync(target, "skycd-xml-list", BuildDocuments(), []);
+        var target = Path.Combine(workspace.FullName, "list.xml");
+        var records = BuildRecords();
+        await new XmlListExportPlugin().WriteAsync(target, records.Reverse().ToAsyncEnumerable());
 
         var items = XDocument.Load(target).Descendants("Item").ToArray();
         Assert.Equal(2, items.Length);
         Assert.All(items, item => Assert.Single(item.Elements("Size")));
-        var file = Assert.Single(items, item => (string?)item.Element("Name") == "Track.mp3");
-        Assert.Equal("12345", (string?)file.Element("Size"));
+        Assert.Equal("Track.mp3", (string?)items[0].Element("Name"));
+        Assert.Equal("12345", (string?)items[0].Element("Size"));
+        Assert.Equal("Root Folder", (string?)items[1].Element("Name"));
     }
 
     [Fact]
-    public async Task WritesProvidedModificationTimeToBothXmlFormats()
+    public async Task ListOptionsPreserveColumnOrderLabelsDatabaseNameAndStylesheet()
     {
-        const string timestamp = "2024-07-14T09:30:45Z";
-        using var workspace = new TestWorkspace();
-        var documents = BuildDocuments();
-        documents[1].Properties["LastWriteTime"] = timestamp;
-        var writer = new FormatExportTestWriter(new FileFormatManager([new XmlListExportPlugin(), new XmlCatalogExportPlugin()]));
-        var list = workspace.GetPath("list.xml");
-        var catalog = workspace.GetPath("catalog.xml");
-        await writer.ExportAsync(list, "skycd-xml-list", documents, []);
-        await writer.ExportAsync(catalog, "skycd-xml-catalog", documents, []);
+        var target = Path.Combine(workspace.FullName, "selected.xml");
+        var record = new CatalogRecord("track", "Track", CatalogRecordKind.File)
+        {
+            Size = 30,
+            Properties = new Dictionary<string, object?> { ["Display label"] = "Example" }
+        };
 
-        Assert.Equal(timestamp, Assert.Single(XDocument.Load(list).Descendants("Modified")).Value);
-        Assert.Equal(timestamp, (string?)Assert.Single(XDocument.Load(catalog).Descendants("File")).Attribute("Date"));
+        await new XmlListExportPlugin().WriteAsync(target, new CatalogRecord[] { record }.ToAsyncEnumerable(), new XmlExportOptions
+        {
+            DatabaseName = "My selection",
+            Stylesheet = "layout.xsl",
+            Columns = ["Display label", "SizeBytes", "Name"]
+        });
+
+        var document = XDocument.Load(target);
+        var stylesheet = Assert.Single(document.Nodes().OfType<XProcessingInstruction>());
+        Assert.Equal("xml-stylesheet", stylesheet.Target);
+        Assert.Equal("type=\"text/xsl\" href=\"layout.xsl\"", stylesheet.Data);
+        Assert.Equal("My selection", (string?)document.Root!.Attribute("Database"));
+        var item = Assert.Single(document.Root.Elements("Item"));
+        Assert.Equal(["Display_label", "Size", "Name"], item.Elements().Select(element => element.Name.LocalName));
+        Assert.Equal("Display label", (string?)item.Element("Display_label")?.Attribute("Label"));
+        Assert.Equal("Example", (string?)item.Element("Display_label"));
     }
 
-    private static List<CatalogDocument> BuildDocuments() =>
+    [Fact]
+    public async Task RejectsInvalidStylesheetsAndCircularParentsBeforeOpeningOutput()
+    {
+        var target = Path.Combine(workspace.FullName, "invalid.xml");
+        await Assert.ThrowsAsync<XmlExportInvalidValueException>(() => new XmlListExportPlugin().WriteAsync(
+            target, AsyncEnumerable.Empty<CatalogRecord>(), new XmlExportOptions { Stylesheet = "../unsafe.xsl" }));
+        CatalogRecord[] records =
+        [
+            new("a", "A", CatalogRecordKind.Folder) { ParentId = "b" },
+            new("b", "B", CatalogRecordKind.Folder) { ParentId = "a" }
+        ];
+        var cycle = await Assert.ThrowsAnyAsync<XmlExportException>(() =>
+            new XmlCatalogExportPlugin().WriteAsync(target, records.ToAsyncEnumerable()));
+        Assert.Contains("Circular parent relationship", cycle.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public async Task CancellationAndExistingFilesDoNotOverwriteDestinations()
+    {
+        var target = Path.Combine(workspace.FullName, "existing.xml");
+        var plugin = new XmlListExportPlugin();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.WriteAsync(target, AsyncEnumerable.Empty<CatalogRecord>(), cancellationToken: cancellation.Token));
+        Assert.False(File.Exists(target));
+
+        await File.WriteAllTextAsync(target, "previous export");
+        await Assert.ThrowsAsync<IOException>(() => plugin.WriteAsync(target, AsyncEnumerable.Empty<CatalogRecord>()));
+        Assert.Equal("previous export", await File.ReadAllTextAsync(target));
+    }
+
+    [Fact]
+    public async Task BothFormatsRetainTheirOwnDataLossRules()
+    {
+        var row = new CatalogRecord("a", "A", CatalogRecordKind.File)
+        {
+            ParentId = "root",
+            Size = 2,
+            Status = "tracked",
+            Properties = new Dictionary<string, object?> { ["Note"] = "test" }
+        };
+        var list = new XmlListExportPlugin();
+        IFileWriter catalog = new XmlCatalogExportPlugin();
+
+        Assert.Contains(await list.AssessDataLossAsync("list.xml", new[] { row }.ToAsyncEnumerable()),
+            item => item.Name == FileFormatDataLossFields.Id);
+        Assert.Empty(await catalog.AssessDataLossAsync("catalog.xml", new[] { row }.ToAsyncEnumerable()));
+    }
+
+    private static CatalogRecord[] BuildRecords() =>
     [
-        new()
+        new("root-1", "Root Folder", CatalogRecordKind.Folder) { ChildrenCount = 1, Path = @"C:\Music" },
+        new("file-1", "Track.mp3", CatalogRecordKind.File)
         {
-            Id = "root-1",
-            Name = "Root Folder",
-            Type = CatalogDocumentType.Folder,
-            ChildrenCount = 1,
-            Properties = new PropertiesCollection { ["Path"] = @"C:\Music" }
-        },
-        new()
-        {
-            Id = "file-1",
             ParentId = "root-1",
-            Name = "Track.mp3",
-            Type = CatalogDocumentType.File,
             Size = 12345,
-            Properties = new PropertiesCollection { ["Path"] = @"C:\Music\Track.mp3" }
+            Path = @"C:\Music\Track.mp3"
         }
     ];
-
-    private sealed class FormatExportTestWriter(FileFormatManager formats)
-    {
-        public Task ExportAsync(string path, string? formatId, IReadOnlyList<CatalogDocument> documents,
-            IReadOnlyList<FileFormatDataLossItem> scope)
-        {
-            var rows = CatalogSaveSnapshot.BuildRows(documents);
-            for (var index = 0; index < documents.Count; index++)
-            {
-                if (documents[index].Properties.TryGetValue("LastWriteTime", out var value))
-                {
-                    rows[index]["modified"] = value;
-                }
-            }
-
-            return formats.WriteFileAsync(formatId ?? "skycd-xml-list", path, rows, overwrite: true,
-                catalogScopeItems: scope);
-        }
-    }
 }

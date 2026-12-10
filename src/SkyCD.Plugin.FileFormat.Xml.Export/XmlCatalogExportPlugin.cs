@@ -1,14 +1,15 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Xml;
-using SkyCD.SDK.Capabilities.FileFormats;
 using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
 using SkyCD.Plugin.FileFormat.Xml.Export.Export;
 using SkyCD.Plugin.FileFormat.Xml.Export.Models;
+using SkyCD.SDK.Capabilities.Catalog;
+using SkyCD.SDK.Capabilities.FileFormats;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Threading;
+using System.Xml;
+using System;
 
 namespace SkyCD.Plugin.FileFormat.Xml.Export;
 
@@ -21,9 +22,8 @@ namespace SkyCD.Plugin.FileFormat.Xml.Export;
 /// elements. Rows stream through an <see cref="XmlWriter"/> so large catalogs are
 /// never held as an XML document in memory.
 /// </summary>
-public sealed class XmlCatalogExportPlugin : IFileFormatPluginCapability, IDataLossAwareFileFormatCapability
+public sealed class XmlCatalogExportPlugin : IFileExporter
 {
-    private const int ProgressReportEvery = 64;
 
     public FileFormatDescriptor SupportedFormat =>
         new(
@@ -34,145 +34,95 @@ public sealed class XmlCatalogExportPlugin : IFileFormatPluginCapability, IDataL
             CanRead: false,
             CanWrite: true);
 
-    public bool PreservesCatalogScope => false;
+    public Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+        IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default) =>
+        WriteAsync(destinationPath, records, new XmlExportOptions(), cancellationToken);
 
-    public FileFormatDataLossAssessment AssessDataLoss(FileFormatDataLossRequest request) =>
-        new(FileFormatDataLossAssessmentBuilder.AssessEntries(request,
-            FileFormatEntryFieldSupport.Id | FileFormatEntryFieldSupport.ParentId |
-            FileFormatEntryFieldSupport.Kind | FileFormatEntryFieldSupport.Size |
-            FileFormatEntryFieldSupport.Status | FileFormatEntryFieldSupport.Properties));
-
-    public Task<FileFormatReadResult> ReadAsync(FileFormatReadRequest request,
+    /// <summary>Writes the hierarchical XML document using the selected settings.</summary>
+    public async Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+        XmlExportOptions export,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(new FileFormatReadResult
-        { Success = false, Error = "SkyCD XML catalog export is write-only." });
-    }
+        var databaseName = XmlExportRules.ResolveDatabaseName(export.DatabaseName, Path.GetFileName(destinationPath), "(database)");
+        var stylesheet = XmlExportRules.ValidateStylesheet("(database)", export.Stylesheet);
+        var nodes = await BuildNodesAsync(records, cancellationToken);
+        var roots = LinkHierarchy(nodes, cancellationToken);
 
-    public async Task<FileFormatWriteResult> WriteAsync(FileFormatWriteRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        long bytesWritten;
+        await using (var output = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write,
+                         FileShare.None, bufferSize: 4096, useAsync: true))
         {
-            var (rows, databaseName, stylesheet) = NormalizeRequest(request.Payload, request.FileName);
-            var nodes = BuildNodes(rows);
-            var roots = LinkHierarchy(nodes, cancellationToken);
-
-            var settings = new XmlWriterSettings
-            {
-                Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-                Indent = true,
-                Async = true,
-                OmitXmlDeclaration = true
-            };
-
-            await using var writer = XmlWriter.Create(request.Target, settings);
-            await writer.WriteRawAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
-            if (stylesheet is not null)
-            {
-                await writer.WriteProcessingInstructionAsync("xml-stylesheet",
-                    $"type=\"text/xsl\" href=\"{stylesheet}\"");
-            }
-
+            await using var writer = XmlExportRules.CreateWriter(output);
+            await XmlExportRules.WriteHeaderAsync(writer, stylesheet);
             await writer.WriteStartElementAsync(null, "Broken_X_Database", null);
             await writer.WriteAttributeStringAsync(null, "Name", null, databaseName);
-
-            var total = nodes.Count;
-            var written = 0;
-            foreach (var root in roots)
-            {
-                var stack = new Stack<(CatalogNode Node, bool ChildrenWritten)>();
-                stack.Push((root, false));
-                while (stack.Count > 0)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var (node, childrenWritten) = stack.Pop();
-                    if (!childrenWritten)
-                    {
-                        await WriteNodeStartAsync(writer, node);
-                        if (node.Children.Count == 0)
-                        {
-                            await writer.WriteEndElementAsync();
-                            written = ReportProgress(request, written, total);
-                            continue;
-                        }
-
-                        stack.Push((node, true));
-                        for (var i = node.Children.Count - 1; i >= 0; i--)
-                        {
-                            stack.Push((node.Children[i], false));
-                        }
-                    }
-                    else
-                    {
-                        await writer.WriteEndElementAsync();
-                        written = ReportProgress(request, written, total);
-                    }
-                }
-            }
-
+            await WriteNodesAsync(writer, roots, cancellationToken);
             await writer.WriteEndElementAsync();
             await writer.FlushAsync();
-            request.Progress?.Report(100);
-            return new FileFormatWriteResult { Success = true };
+            await output.FlushAsync(cancellationToken);
+            bytesWritten = output.Length;
         }
-        catch (OperationCanceledException)
+
+        return bytesWritten;
+    }
+
+    private static async Task WriteNodesAsync(XmlWriter writer, IReadOnlyList<CatalogNode> roots,
+        CancellationToken cancellationToken)
+    {
+        var stack = new Stack<(CatalogNode Node, bool ChildrenWritten)>();
+        foreach (var root in roots)
         {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            return new FileFormatWriteResult { Success = false, Error = exception.Message };
+            stack.Push((root, false));
+            while (stack.TryPop(out var entry))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (node, childrenWritten) = entry;
+                if (!childrenWritten)
+                {
+                    await WriteNodeStartAsync(writer, node);
+                    if (node.Children.Count > 0)
+                    {
+                        stack.Push((node, true));
+                        for (var index = node.Children.Count - 1; index >= 0; index--)
+                        {
+                            stack.Push((node.Children[index], false));
+                        }
+
+                        continue;
+                    }
+                }
+
+                await writer.WriteEndElementAsync();
+            }
         }
     }
 
-    private static (List<Dictionary<string, object?>> Rows, string DatabaseName, string? Stylesheet)
-        NormalizeRequest(object? payload, string? fileName)
+    private static async Task<List<CatalogNode>> BuildNodesAsync(IAsyncEnumerable<CatalogRecord> records,
+        CancellationToken cancellationToken)
     {
-        if (payload is XmlExportRequest request)
+        var nodes = new List<CatalogNode>();
+        await foreach (var record in records.WithCancellation(cancellationToken))
         {
-            ArgumentNullException.ThrowIfNull(request.Rows);
-            var rows = new List<Dictionary<string, object?>>(request.Rows);
-            return (rows,
-                XmlExportRules.ResolveDatabaseName(request.DatabaseName, fileName, "(database)"),
-                XmlExportRules.ValidateStylesheet("(database)", request.Stylesheet));
-        }
-
-        if (payload is IEnumerable<Dictionary<string, object?>> bareRows)
-        {
-            return (new List<Dictionary<string, object?>>(bareRows),
-                XmlExportRules.ResolveDatabaseName(null, fileName, "(database)"),
-                null);
-        }
-
-        throw new XmlExportException("Payload must be catalog rows or an XML export request.");
-    }
-
-    private static List<CatalogNode> BuildNodes(List<Dictionary<string, object?>> rows)
-    {
-        var nodes = new List<CatalogNode>(rows.Count);
-        for (var index = 0; index < rows.Count; index++)
-        {
-            var row = rows[index];
-            var identity = DescribeRow(row, index);
+            cancellationToken.ThrowIfCancellationRequested();
+            var row = XmlExportRules.ProjectRecord(record);
+            var identity = DescribeRow(row, nodes.Count);
             var name = XmlExportRules.GetValue(row, "name");
             if (string.IsNullOrWhiteSpace(name))
             {
-                throw new XmlExportInvalidValueException(identity, "Name",
-                    "Every exported item must have a name.");
+                throw new XmlExportInvalidValueException(identity, "Name", "Every exported item must have a name.");
             }
 
-            var sizeRaw = FirstValue(row, "size", "sizebytes");
-            var dateValue = FirstRawValue(row, "date", "modified", "modifiedutc", "lastmodified", "lastmodifiedutc");
+            var dateValue = row.GetValueOrDefault("modified");
             var node = new CatalogNode
             {
                 Identity = identity,
-                NodeId = XmlExportRules.GetValue(row, "nodeid"),
-                ParentId = XmlExportRules.GetValue(row, "parentid"),
+                NodeId = record.Id,
+                ParentId = record.ParentId,
                 ElementName = XmlExportRules.MapKindElement(XmlExportRules.GetValue(row, "kind")),
                 Name = name,
-                Size = XmlExportRules.FormatSize(identity, "Size", sizeRaw),
+                Size = XmlExportRules.FormatSize(identity, "Size", XmlExportRules.GetValue(row, "size")),
                 Date = XmlExportRules.FormatTimestamp(identity, "Date", dateValue)
             };
 
@@ -264,19 +214,6 @@ public sealed class XmlCatalogExportPlugin : IFileFormatPluginCapability, IDataL
         }
     }
 
-    private static int ReportProgress(FileFormatWriteRequest request, int written, int total)
-    {
-        written++;
-        if (written % ProgressReportEvery == 0 || written == total)
-        {
-            request.Progress?.Report(total > 0
-                ? Math.Clamp(written * 100 / total, 0, 100)
-                : 100);
-        }
-
-        return written;
-    }
-
     private static string DescribeRow(Dictionary<string, object?> row, int index)
     {
         var name = XmlExportRules.GetValue(row, "name");
@@ -287,36 +224,6 @@ public sealed class XmlCatalogExportPlugin : IFileFormatPluginCapability, IDataL
 
         var nodeId = XmlExportRules.GetValue(row, "nodeid");
         return !string.IsNullOrWhiteSpace(nodeId) ? $"node {nodeId.Trim()}" : $"row {index + 1}";
-    }
-
-    private static string? FirstValue(Dictionary<string, object?> row, params string[] keys)
-    {
-        foreach (var key in keys)
-        {
-            var value = XmlExportRules.GetValue(row, key);
-            if (value is not null)
-            {
-                return value;
-            }
-        }
-
-        return null;
-    }
-
-    private static object? FirstRawValue(Dictionary<string, object?> row, params string[] keys)
-    {
-        foreach (var key in keys)
-        {
-            foreach (var (candidate, value) in row)
-            {
-                if (candidate.Equals(key, StringComparison.OrdinalIgnoreCase))
-                {
-                    return value;
-                }
-            }
-        }
-
-        return null;
     }
 
     private sealed class CatalogNode

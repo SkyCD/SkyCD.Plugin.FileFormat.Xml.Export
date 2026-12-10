@@ -3,21 +3,10 @@ using System.Collections.Generic;
 namespace SkyCD.Plugin.FileFormat.Xml.Export.Models;
 
 /// <summary>
-/// Payload for the XML catalog and list exporters (format ids
-/// <c>skycd-xml-catalog</c> and <c>skycd-xml-list</c>).
-/// Carries the rows to export plus the document-level export configuration,
-/// so the database name, optional stylesheet, and list column selection travel
-/// with the data.
+/// Document-level settings for both XML export formats.
 /// </summary>
-public sealed record XmlExportRequest
+public sealed record XmlExportOptions
 {
-    /// <summary>
-    /// Gets the rows to export. Hierarchical exports link rows through
-    /// <c>nodeId</c>/<c>parentId</c> keys and preserve input order at every
-    /// level; flat-list exports emit rows in enumeration order.
-    /// </summary>
-    public required IEnumerable<Dictionary<string, object?>> Rows { get; init; }
-
     /// <summary>
     /// Gets the catalog name written to the root <c>Name</c> (hierarchical) or
     /// <c>Database</c> (flat list) attribute. Defaults to the output file name

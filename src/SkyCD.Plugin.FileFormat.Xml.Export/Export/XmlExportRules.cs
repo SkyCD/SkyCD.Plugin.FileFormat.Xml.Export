@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
+using System.Xml;
+using SkyCD.SDK.Capabilities.Catalog;
 using SkyCD.Plugin.ExportFormatting;
 using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
 
@@ -32,6 +35,78 @@ internal static class XmlExportRules
     {
         "id", "nodeid", "parentid", "kind"
     };
+
+    internal static Dictionary<string, object?> ProjectRecord(CatalogRecord record)
+    {
+        var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["id"] = record.Id,
+            ["nodeId"] = record.Id,
+            ["parentId"] = record.ParentId,
+            ["name"] = record.Name,
+            ["type"] = record.Kind.ToString(),
+            ["kind"] = record.Kind.ToString().ToLowerInvariant(),
+            ["size"] = record.Size,
+            ["sizeBytes"] = record.Size,
+            ["childrenCount"] = record.ChildrenCount,
+            ["contentsState"] = record.ContentsState.ToString(),
+            ["status"] = record.Status,
+            ["properties"] = record.Properties
+        };
+
+        var path = record.Path ?? ToDisplayText(ReadProperty(record.Properties, "Path"));
+        if (!string.IsNullOrEmpty(path))
+        {
+            row["path"] = path;
+        }
+
+        if (ReadProperty(record.Properties, "LastWriteTime") is { } modified)
+        {
+            row["modified"] = modified;
+        }
+
+        if (record.SourceType is not null)
+        {
+            row["skycd.live_source_type"] = record.SourceType;
+        }
+
+        return row;
+    }
+
+    private static object? ReadProperty(IReadOnlyDictionary<string, object?> properties, string name)
+    {
+        if (properties.TryGetValue(name, out var direct))
+        {
+            return direct;
+        }
+
+        foreach (var (key, value) in properties)
+        {
+            if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    internal static XmlWriter CreateWriter(Stream stream) => XmlWriter.Create(stream, new XmlWriterSettings
+    {
+        Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        Indent = true,
+        Async = true,
+        OmitXmlDeclaration = true
+    });
+
+    internal static async Task WriteHeaderAsync(XmlWriter writer, string? stylesheet)
+    {
+        await writer.WriteRawAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
+        if (stylesheet is not null)
+        {
+            await writer.WriteProcessingInstructionAsync("xml-stylesheet", $"type=\"text/xsl\" href=\"{stylesheet}\"");
+        }
+    }
 
     internal static Dictionary<string, object?> ExpandProperties(Dictionary<string, object?> row)
     {
