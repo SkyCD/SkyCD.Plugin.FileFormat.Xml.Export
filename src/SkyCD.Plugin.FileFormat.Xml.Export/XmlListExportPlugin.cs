@@ -1,14 +1,15 @@
-using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Xml;
-using SkyCD.SDK.Capabilities.FileFormats;
-using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
 using SkyCD.Plugin.FileFormat.Xml.Export.Export;
 using SkyCD.Plugin.FileFormat.Xml.Export.Models;
+using SkyCD.SDK.Capabilities.Catalog;
+using SkyCD.SDK.Capabilities.FileFormats;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Threading;
+using System.Xml;
+using System;
 
 namespace SkyCD.Plugin.FileFormat.Xml.Export;
 
@@ -20,9 +21,8 @@ namespace SkyCD.Plugin.FileFormat.Xml.Export;
 /// <c>Label</c> attribute whenever normalization changes it. Items stream through
 /// an <see cref="XmlWriter"/> so large result sets are never buffered as XML.
 /// </summary>
-public sealed class XmlListExportPlugin : IFileFormatPluginCapability, IDataLossAwareFileFormatCapability
+public sealed class XmlListExportPlugin : IFileExporter
 {
-    private const int ProgressReportEvery = 64;
 
     public FileFormatDescriptor SupportedFormat =>
         new(
@@ -33,96 +33,58 @@ public sealed class XmlListExportPlugin : IFileFormatPluginCapability, IDataLoss
             CanRead: false,
             CanWrite: true);
 
-    public bool PreservesCatalogScope => false;
-
-    public FileFormatDataLossAssessment AssessDataLoss(FileFormatDataLossRequest request) =>
-        new(FileFormatDataLossAssessmentBuilder.AssessEntries(request,
+    public async Task<IReadOnlyList<FileFormatDataLossItem>> AssessDataLossAsync(string fileName,
+        IAsyncEnumerable<CatalogRecord> records,
+        CancellationToken cancellationToken = default)
+    {
+        var entries = await records.Select(static record => new FileFormatDataLossEntry(record.Id, record.ParentId,
+                record.Name, record.Kind.ToString(), record.Size, record.Status,
+                record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
+            .ToArrayAsync(cancellationToken);
+        var request = new FileFormatDataLossRequest(SupportedFormat.FormatId, fileName, entries, [], "en");
+        var items = FileFormatDataLossAssessmentBuilder.AssessEntries(request,
             FileFormatEntryFieldSupport.Kind | FileFormatEntryFieldSupport.Size |
-            FileFormatEntryFieldSupport.Status | FileFormatEntryFieldSupport.Properties));
+            FileFormatEntryFieldSupport.Status | FileFormatEntryFieldSupport.Properties);
+        return items;
+    }
 
-    public Task<FileFormatReadResult> ReadAsync(FileFormatReadRequest request,
+    public Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+        IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default) =>
+        WriteAsync(destinationPath, records, new XmlExportOptions(), cancellationToken);
+
+    /// <summary>Writes the flat XML document using the selected settings.</summary>
+    public async Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+        XmlExportOptions export,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(new FileFormatReadResult
-        { Success = false, Error = "SkyCD XML list export is write-only." });
-    }
+        var databaseName = XmlExportRules.ResolveDatabaseName(export.DatabaseName, Path.GetFileName(destinationPath), "(database)");
+        var stylesheet = XmlExportRules.ValidateStylesheet("(database)", export.Stylesheet);
+        var columns = export.Columns is { Count: > 0 } selected ? selected.ToArray() : null;
 
-    public async Task<FileFormatWriteResult> WriteAsync(FileFormatWriteRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        try
+        long bytesWritten;
+        await using (var output = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write,
+                         FileShare.None, bufferSize: 4096, useAsync: true))
         {
-            var (rows, databaseName, stylesheet, columns) =
-                NormalizeRequest(request.Payload, request.FileName);
-
-            var settings = new XmlWriterSettings
-            {
-                Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-                Indent = true,
-                Async = true,
-                OmitXmlDeclaration = true
-            };
-
-            await using var writer = XmlWriter.Create(request.Target, settings);
-            await writer.WriteRawAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
-            if (stylesheet is not null)
-            {
-                await writer.WriteProcessingInstructionAsync("xml-stylesheet",
-                    $"type=\"text/xsl\" href=\"{stylesheet}\"");
-            }
-
+            await using var writer = XmlExportRules.CreateWriter(output);
+            await XmlExportRules.WriteHeaderAsync(writer, stylesheet);
             await writer.WriteStartElementAsync(null, "ItemList", null);
             await writer.WriteAttributeStringAsync(null, "Database", null, databaseName);
 
-            var total = rows is ICollection<Dictionary<string, object?>> sized ? sized.Count : (int?)null;
             var written = 0;
-            foreach (var row in rows)
+            await foreach (var record in records.WithCancellation(cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await WriteItemAsync(writer, row, columns, written);
-                written++;
-                if (written % ProgressReportEvery == 0 || (total.HasValue && written == total.Value))
-                {
-                    request.Progress?.Report(total.HasValue && total.Value > 0
-                        ? Math.Clamp(written * 100 / total.Value, 0, 100)
-                        : Math.Min(99, written / ProgressReportEvery));
-                }
+                await WriteItemAsync(writer, XmlExportRules.ProjectRecord(record), columns, written++);
             }
 
             await writer.WriteEndElementAsync();
             await writer.FlushAsync();
-            request.Progress?.Report(100);
-            return new FileFormatWriteResult { Success = true };
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            return new FileFormatWriteResult { Success = false, Error = exception.Message };
-        }
-    }
-
-    private static (IEnumerable<Dictionary<string, object?>> Rows, string DatabaseName, string? Stylesheet,
-        IReadOnlyList<string>? Columns) NormalizeRequest(object? payload, string? fileName)
-    {
-        if (payload is XmlExportRequest request)
-        {
-            ArgumentNullException.ThrowIfNull(request.Rows);
-            return (request.Rows,
-                XmlExportRules.ResolveDatabaseName(request.DatabaseName, fileName, "(database)"),
-                XmlExportRules.ValidateStylesheet("(database)", request.Stylesheet),
-                request.Columns is { Count: > 0 } columns ? columns : null);
+            await output.FlushAsync(cancellationToken);
+            bytesWritten = output.Length;
         }
 
-        if (payload is IEnumerable<Dictionary<string, object?>> rows)
-        {
-            return (rows, XmlExportRules.ResolveDatabaseName(null, fileName, "(database)"), null, null);
-        }
-
-        throw new XmlExportException("Payload must be result rows or an XML export request.");
+        return bytesWritten;
     }
 
     private static async Task WriteItemAsync(XmlWriter writer, Dictionary<string, object?> row,
