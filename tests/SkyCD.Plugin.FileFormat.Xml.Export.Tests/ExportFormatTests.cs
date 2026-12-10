@@ -1,3 +1,4 @@
+using SkyCD.SDK.Capabilities.Properties;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -64,7 +65,7 @@ public sealed class ExportFormatTests : IDisposable
         var records = BuildRecords();
         records[1] = records[1] with
         {
-            Properties = new Dictionary<string, object?> { ["Dimensions"] = dimensions, ["lastwritetime"] = timestamp }
+            Properties = new Dictionary<string, object?> { ["Dimensions"] = dimensions, [KnownPropertyKeys.LastWriteTime] = timestamp }
         };
         var list = Path.Combine(workspace.FullName, "list.xml");
         var catalog = Path.Combine(workspace.FullName, "catalog.xml");

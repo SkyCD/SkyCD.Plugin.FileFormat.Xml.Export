@@ -1,3 +1,4 @@
+using SkyCD.SDK.Capabilities.Properties;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -60,7 +61,7 @@ internal static class XmlExportRules
             row["path"] = path;
         }
 
-        if (ReadProperty(record.Properties, "LastWriteTime") is { } modified)
+        if (ReadProperty(record.Properties, KnownPropertyKeys.LastWriteTime) is { } modified)
         {
             row["modified"] = modified;
         }
