@@ -3,6 +3,7 @@ using SkyCD.Plugin.FileFormat.Xml.Export.Export;
 using SkyCD.Plugin.FileFormat.Xml.Export.Models;
 using SkyCD.SDK.Capabilities.Catalog;
 using SkyCD.SDK.Capabilities.FileFormats;
+using SkyCD.SDK.Localization;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -24,6 +25,17 @@ namespace SkyCD.Plugin.FileFormat.Xml.Export;
 /// </summary>
 public sealed class XmlCatalogExportPlugin : IFileExporter
 {
+
+    public XmlCatalogExportPlugin()
+    {
+    }
+
+    public XmlCatalogExportPlugin(ITranslationRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        registry.RegisterCatalog(new EmbeddedTranslationCatalog(typeof(XmlCatalogExportPlugin).Assembly,
+            "SkyCD.Plugin.FileFormat.Xml.Export.Translations."));
+    }
 
     public FileFormatDescriptor SupportedFormat =>
         new(

@@ -1,0 +1,10 @@
+exceptions:
+  sky_cd:
+    plugin:
+      file_format:
+        xml:
+          export:
+            exceptions:
+              xml_export_circular_parent_exception: "Kai kurių katalogo įrašų hierarchija sudaro ciklą. Pataisykite katalogo hierarchiją ir bandykite dar kartą."
+              xml_export_invalid_character_exception: "Lauke yra simbolis, kurio XML 1.0 negali atvaizduoti. Pašalinkite arba pakeiskite simbolį ir bandykite dar kartą."
+              xml_export_invalid_value_exception: "Lauko reikšmės arba eksporto nuostatos negalima įrašyti šiuo XML formatu."
