@@ -1,0 +1,10 @@
+exceptions:
+  sky_cd:
+    plugin:
+      file_format:
+        xml:
+          export:
+            exceptions:
+              xml_export_circular_parent_exception: "Some catalog entries form a circular parent relationship. Correct the catalog hierarchy and retry."
+              xml_export_invalid_character_exception: "A field contains a character that XML 1.0 cannot represent. Remove or replace it and retry."
+              xml_export_invalid_value_exception: "A field value or export setting cannot be written in this XML format."

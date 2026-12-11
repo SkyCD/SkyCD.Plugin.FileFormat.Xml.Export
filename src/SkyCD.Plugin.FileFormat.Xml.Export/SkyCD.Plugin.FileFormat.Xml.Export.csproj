@@ -12,6 +12,7 @@
         <Description>Exports the catalog hierarchy or the current list as XML documents.</Description>
     </PropertyGroup>
     <ItemGroup>
+        <EmbeddedResource Include="Translations/*.yaml" />
         <AssemblyMetadata Include="AuthorUrl" Value="https://sourceforge.net/projects/skycd/"/>
     </ItemGroup>
     <PropertyGroup>
