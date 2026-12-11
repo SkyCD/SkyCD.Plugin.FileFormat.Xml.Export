@@ -36,6 +36,40 @@ public sealed class ExportFormatTests : IDisposable
         Assert.Equal(rootName, XDocument.Load(target).Root?.Name.LocalName);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportsPathOnlyFromTheCatalogRecord(bool catalog)
+    {
+        IFileExporter plugin = catalog ? new XmlCatalogExportPlugin() : new XmlListExportPlugin();
+        const string typedPath = "/music/song.mp3";
+        CatalogRecord[] records =
+        [
+            new("song", "song.mp3", CatalogRecordKind.File)
+            {
+                Path = typedPath,
+                Properties = new Dictionary<string, object?> { ["Path"] = "/wrong-path" }
+            },
+            new("note", "note.txt", CatalogRecordKind.File)
+            {
+                Properties = new Dictionary<string, object?> { ["PaTh"] = "/property-only" }
+            }
+        ];
+        var target = Path.Combine(workspace.FullName, "paths.xml");
+
+        await plugin.WriteAsync(target, records.ToAsyncEnumerable());
+
+        var document = XDocument.Load(target);
+        var paths = catalog
+            ? document.Descendants("Metadata")
+                .Where(field => string.Equals((string?)field.Attribute("Name"), "path", StringComparison.OrdinalIgnoreCase))
+                .Select(field => (string?)field.Attribute("Value"))
+            : document.Descendants()
+                .Where(field => field.Name.LocalName.Equals("path", StringComparison.OrdinalIgnoreCase))
+                .Select(field => field.Value);
+        Assert.Equal(typedPath, Assert.Single(paths));
+    }
+
     [Fact]
     public async Task CatalogPreservesRootAndSiblingInputOrderWithMediaAsDisk()
     {
