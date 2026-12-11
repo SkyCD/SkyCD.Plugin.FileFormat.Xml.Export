@@ -1,3 +1,4 @@
+using SkyCD.SDK.Capabilities.Properties;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -54,13 +55,12 @@ internal static class XmlExportRules
             ["properties"] = record.Properties
         };
 
-        var path = record.Path ?? ToDisplayText(ReadProperty(record.Properties, "Path"));
-        if (!string.IsNullOrEmpty(path))
+        if (!string.IsNullOrEmpty(record.Path))
         {
-            row["path"] = path;
+            row["path"] = record.Path;
         }
 
-        if (ReadProperty(record.Properties, "LastWriteTime") is { } modified)
+        if (ReadProperty(record.Properties, KnownPropertyKeys.LastWriteTime) is { } modified)
         {
             row["modified"] = modified;
         }
@@ -130,6 +130,7 @@ internal static class XmlExportRules
             foreach (var (column, field) in properties)
             {
                 if (!IsStructuralCatalogKey(column) && !IsStructuralListKey(column)
+                    && !column.Equals("path", StringComparison.OrdinalIgnoreCase)
                     && !column.Equals("properties", StringComparison.OrdinalIgnoreCase))
                 {
                     expanded.TryAdd(column, field);
