@@ -25,7 +25,7 @@ public sealed class ExportFormatTests : IDisposable
     [InlineData(false, "skycd-xml-list", "ItemList")]
     public async Task ExportsBothXmlShapesAndClosesOutput(bool catalog, string formatId, string rootName)
     {
-        IFileExporter plugin = catalog ? new XmlCatalogExportPlugin() : new XmlListExportPlugin();
+        IFileExporter plugin = catalog ? new XmlCatalogExportPlugin(new RecordingTranslationRegistry()) : new XmlListExportPlugin();
         var path = Path.Combine(workspace.FullName, "export.xml");
         Assert.IsNotAssignableFrom<IFileReader>(plugin);
         Assert.Equal(formatId, plugin.SupportedFormat.FormatId);
@@ -42,7 +42,7 @@ public sealed class ExportFormatTests : IDisposable
     [InlineData(false)]
     public async Task ExportsPathOnlyFromTheCatalogRecord(bool catalog)
     {
-        IFileExporter plugin = catalog ? new XmlCatalogExportPlugin() : new XmlListExportPlugin();
+        IFileExporter plugin = catalog ? new XmlCatalogExportPlugin(new RecordingTranslationRegistry()) : new XmlListExportPlugin();
         const string typedPath = "/music/song.mp3";
         CatalogRecord[] records =
         [
@@ -82,7 +82,7 @@ public sealed class ExportFormatTests : IDisposable
             new("root", "Other folder", CatalogRecordKind.Folder)
         ];
         var target = Path.Combine(workspace.FullName, "catalog.xml");
-        await new XmlCatalogExportPlugin().WriteAsync(target, records.ToAsyncEnumerable());
+        await new XmlCatalogExportPlugin(new RecordingTranslationRegistry()).WriteAsync(target, records.ToAsyncEnumerable());
 
         var root = XDocument.Load(target).Root!;
         Assert.Equal(["Disk", "Folder"], root.Elements().Select(element => element.Name.LocalName));
@@ -104,7 +104,7 @@ public sealed class ExportFormatTests : IDisposable
         var list = Path.Combine(workspace.FullName, "list.xml");
         var catalog = Path.Combine(workspace.FullName, "catalog.xml");
         await new XmlListExportPlugin().WriteAsync(list, records.ToAsyncEnumerable());
-        await new XmlCatalogExportPlugin().WriteAsync(catalog, records.ToAsyncEnumerable());
+        await new XmlCatalogExportPlugin(new RecordingTranslationRegistry()).WriteAsync(catalog, records.ToAsyncEnumerable());
 
         var listXml = XDocument.Load(list);
         var catalogXml = XDocument.Load(catalog);
@@ -174,7 +174,7 @@ public sealed class ExportFormatTests : IDisposable
             new("b", "B", CatalogRecordKind.Folder) { ParentId = "a" }
         ];
         var cycle = await Assert.ThrowsAnyAsync<XmlExportException>(() =>
-            new XmlCatalogExportPlugin().WriteAsync(target, records.ToAsyncEnumerable()));
+            new XmlCatalogExportPlugin(new RecordingTranslationRegistry()).WriteAsync(target, records.ToAsyncEnumerable()));
         Assert.Contains("Circular parent relationship", cycle.Message, StringComparison.Ordinal);
         Assert.False(File.Exists(target));
     }
@@ -205,7 +205,7 @@ public sealed class ExportFormatTests : IDisposable
             Properties = new Dictionary<string, object?> { ["Note"] = "test" }
         };
         var list = new XmlListExportPlugin();
-        IFileWriter catalog = new XmlCatalogExportPlugin();
+        IFileWriter catalog = new XmlCatalogExportPlugin(new RecordingTranslationRegistry());
 
         Assert.Contains(await list.AssessDataLossAsync("list.xml", new[] { row }.ToAsyncEnumerable()),
             item => item.Name == FileFormatDataLossFields.Id);

@@ -12,7 +12,8 @@ public sealed class ExceptionCatalogTests
     [InlineData("lt")]
     public void ExporterRegistersTranslationsForTypedExportErrors(string culture)
     {
-        var registry = new RecordingRegistry();
+        Assert.Single(typeof(XmlCatalogExportPlugin).GetConstructors());
+        var registry = new RecordingTranslationRegistry();
         _ = new XmlCatalogExportPlugin(registry);
 
         var catalog = Assert.IsType<EmbeddedTranslationCatalog>(registry.Catalog);
@@ -26,12 +27,5 @@ public sealed class ExceptionCatalogTests
             var key = ExceptionTranslationKey.FromType(exceptionType);
             Assert.Contains($"              {key[(key.LastIndexOf('.') + 1)..]}: \"", yaml);
         });
-    }
-
-    private sealed class RecordingRegistry : ITranslationRegistry
-    {
-        public EmbeddedTranslationCatalog? Catalog { get; private set; }
-
-        public void RegisterCatalog(EmbeddedTranslationCatalog catalog) => Catalog = catalog;
     }
 }

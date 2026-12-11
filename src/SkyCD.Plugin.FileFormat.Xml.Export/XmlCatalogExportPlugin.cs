@@ -26,10 +26,6 @@ namespace SkyCD.Plugin.FileFormat.Xml.Export;
 public sealed class XmlCatalogExportPlugin : IFileExporter
 {
 
-    public XmlCatalogExportPlugin()
-    {
-    }
-
     public XmlCatalogExportPlugin(ITranslationRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
