@@ -29,6 +29,11 @@
         "resolved": "4.0.1",
         "contentHash": "8CoAaZkniVekR1ycJyxn+hOz+6ZQCDPcoIsIs6ujd4WyFcBMlxGNU15Qb8Uxd4iO4UmOuETb0M6vzBbwX/mfLA=="
       },
+      "Humanizer.Core": {
+        "type": "Transitive",
+        "resolved": "3.0.10",
+        "contentHash": "yZIhtw8sYuvsONzQbZxWpR60tMWYHXoo0DL6nyOqSFiU5POjBTSEyWFpTQtJEZuy+oqiYTXKXY/Mjx7KnqIQFw=="
+      },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
         "resolved": "18.11.0",
@@ -51,6 +56,14 @@
         "type": "Transitive",
         "resolved": "3.0.0-alpha.67",
         "contentHash": "N0a5hvZxcNofhkB1mysvFwOGGojgT6BU+ZKsO2KIV0QmLVIinUGSbswfXcBH73Si87TM45lrp8HR1f195ikjEA=="
+      },
+      "SkyCD.Text.Formatting": {
+        "type": "Transitive",
+        "resolved": "1.1.0",
+        "contentHash": "ymjHIXqjSvKYURCd/w58Ny8OEkLoVL6g6w017J/ENK6PBgM315shjPaezuVbOmslOm5wxaawfKbq2s9ODgts/w==",
+        "dependencies": {
+          "Humanizer.Core": "3.0.10"
+        }
       },
       "xunit.abstractions": {
         "type": "Transitive",
@@ -95,7 +108,8 @@
       "skycd.plugin.fileformat.xml.export": {
         "type": "Project",
         "dependencies": {
-          "SkyCD.SDK": "[3.0.0-alpha.67, 3.0.0-alpha.67]"
+          "SkyCD.SDK": "[3.0.0-alpha.67, 3.0.0-alpha.67]",
+          "SkyCD.Text.Formatting": "[1.1.0, 1.1.0]"
         }
       }
     }

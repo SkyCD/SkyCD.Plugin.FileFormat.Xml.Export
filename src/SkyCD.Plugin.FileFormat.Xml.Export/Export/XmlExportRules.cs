@@ -7,8 +7,8 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Xml;
 using SkyCD.SDK.Capabilities.Catalog;
-using SkyCD.Plugin.ExportFormatting;
 using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
+using SkyCD.Text.Formatting;
 
 namespace SkyCD.Plugin.FileFormat.Xml.Export.Export;
 
@@ -17,6 +17,13 @@ namespace SkyCD.Plugin.FileFormat.Xml.Export.Export;
 /// </summary>
 internal static class XmlExportRules
 {
+    private static readonly string[] TimestampFormats =
+    [
+        "o", "yyyy-MM-ddTHH:mm:ss.FFFFFFFK", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd",
+        "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd", "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy",
+        "dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy"
+    ];
+
     internal const string DefaultDatabaseName = "Catalog";
 
     private static readonly string[] SizeKeys =
@@ -161,7 +168,7 @@ internal static class XmlExportRules
         return null;
     }
 
-    internal static string? ToDisplayText(object? value) => ExportValueFormatting.ToDisplayText(value);
+    internal static string? ToDisplayText(object? value) => ExportValueFormatting.ToInvariantText(value);
 
     internal static void ValidateText(string item, string field, string? value)
     {
@@ -215,7 +222,7 @@ internal static class XmlExportRules
             return 0;
         }
 
-        var text = ExportValueFormatting.FormatSize(raw, null);
+        var text = ExportValueFormatting.FormatNumber(raw, null);
         if (ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
         {
             return parsed;
@@ -240,7 +247,8 @@ internal static class XmlExportRules
 
         DateTimeOffset parsed;
         var trimmed = raw.Trim();
-        if (!ExportValueFormatting.TryParseTimestamp(trimmed, out parsed)
+        if (!DateTimeOffset.TryParseExact(trimmed, TimestampFormats, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out parsed)
             && !DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out parsed))
         {
