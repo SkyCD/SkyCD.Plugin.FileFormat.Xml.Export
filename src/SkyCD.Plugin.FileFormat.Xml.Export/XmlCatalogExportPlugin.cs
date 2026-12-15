@@ -1,3 +1,4 @@
+using SkyCD.SDK.Services;
 using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
 using SkyCD.Plugin.FileFormat.Xml.Export.Export;
 using SkyCD.Plugin.FileFormat.Xml.Export.Models;
@@ -26,7 +27,7 @@ namespace SkyCD.Plugin.FileFormat.Xml.Export;
 public sealed class XmlCatalogExportPlugin : IFileExporter
 {
 
-    public XmlCatalogExportPlugin(ITranslationRegistry registry)
+    public XmlCatalogExportPlugin(ITranslationService registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
         registry.RegisterCatalog(new EmbeddedTranslationCatalog(typeof(XmlCatalogExportPlugin).Assembly,
