@@ -99,7 +99,3 @@ element per other field, named after the field.
 - Build and test (the repository has no solution file; build each project):
   `dotnet build src/SkyCD.Plugin.FileFormat.Xml.Export/SkyCD.Plugin.FileFormat.Xml.Export.csproj -c Release`
   and `dotnet test tests/SkyCD.Plugin.FileFormat.Xml.Export.Tests/SkyCD.Plugin.FileFormat.Xml.Export.Tests.csproj -c Release --no-build`.
-
-## License
-
-[MIT](LICENSE).
