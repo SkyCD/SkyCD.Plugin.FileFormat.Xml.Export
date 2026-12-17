@@ -1,3 +1,4 @@
+using SkyCD.Testing;
 using SkyCD.SDK.Properties;
 using System;
 using System.Collections.Generic;
@@ -31,7 +32,7 @@ public sealed class ExportFormatTests : IDisposable
         Assert.Equal(formatId, plugin.SupportedFormat.FormatId);
         Assert.False(plugin.SupportedFormat.CanRead);
 
-        var length = await plugin.WriteAsync(path, BuildRecords().ToAsyncEnumerable());
+        var length = await plugin.WriteAsync(path, new InMemoryCatalogRepository(BuildRecords()));
         await using var target = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
         Assert.Equal(target.Length, length);
         Assert.Equal(rootName, XDocument.Load(target).Root?.Name.LocalName);
@@ -58,7 +59,7 @@ public sealed class ExportFormatTests : IDisposable
         ];
         var target = Path.Combine(workspace.FullName, "paths.xml");
 
-        await plugin.WriteAsync(target, records.ToAsyncEnumerable());
+        await plugin.WriteAsync(target, new InMemoryCatalogRepository(records));
 
         var document = XDocument.Load(target);
         var paths = catalog
@@ -82,7 +83,7 @@ public sealed class ExportFormatTests : IDisposable
             new("root", "Other folder", CatalogRecordKind.Folder)
         ];
         var target = Path.Combine(workspace.FullName, "catalog.xml");
-        await new XmlCatalogExportPlugin(new RecordingTranslationService()).WriteAsync(target, records.ToAsyncEnumerable());
+        await new XmlCatalogExportPlugin(new RecordingTranslationService()).WriteAsync(target, new InMemoryCatalogRepository(records));
 
         var root = XDocument.Load(target).Root!;
         Assert.Equal(["Disk", "Folder"], root.Elements().Select(element => element.Name.LocalName));
@@ -103,8 +104,8 @@ public sealed class ExportFormatTests : IDisposable
         };
         var list = Path.Combine(workspace.FullName, "list.xml");
         var catalog = Path.Combine(workspace.FullName, "catalog.xml");
-        await new XmlListExportPlugin().WriteAsync(list, records.ToAsyncEnumerable());
-        await new XmlCatalogExportPlugin(new RecordingTranslationService()).WriteAsync(catalog, records.ToAsyncEnumerable());
+        await new XmlListExportPlugin().WriteAsync(list, new InMemoryCatalogRepository(records));
+        await new XmlCatalogExportPlugin(new RecordingTranslationService()).WriteAsync(catalog, new InMemoryCatalogRepository(records));
 
         var listXml = XDocument.Load(list);
         var catalogXml = XDocument.Load(catalog);
@@ -124,7 +125,7 @@ public sealed class ExportFormatTests : IDisposable
     {
         var target = Path.Combine(workspace.FullName, "list.xml");
         var records = BuildRecords();
-        await new XmlListExportPlugin().WriteAsync(target, records.Reverse().ToAsyncEnumerable());
+        await new XmlListExportPlugin().WriteAsync(target, new InMemoryCatalogRepository(records.Reverse()));
 
         var items = XDocument.Load(target).Descendants("Item").ToArray();
         Assert.Equal(2, items.Length);
@@ -144,7 +145,7 @@ public sealed class ExportFormatTests : IDisposable
             Properties = new Dictionary<string, object?> { ["Display label"] = "Example" }
         };
 
-        await new XmlListExportPlugin().WriteAsync(target, new CatalogRecord[] { record }.ToAsyncEnumerable(), new XmlExportOptions
+        await new XmlListExportPlugin().WriteAsync(target, new InMemoryCatalogRepository(new CatalogRecord[] { record }), new XmlExportOptions
         {
             DatabaseName = "My selection",
             Stylesheet = "layout.xsl",
@@ -167,14 +168,14 @@ public sealed class ExportFormatTests : IDisposable
     {
         var target = Path.Combine(workspace.FullName, "invalid.xml");
         await Assert.ThrowsAsync<XmlExportInvalidValueException>(() => new XmlListExportPlugin().WriteAsync(
-            target, AsyncEnumerable.Empty<CatalogRecord>(), new XmlExportOptions { Stylesheet = "../unsafe.xsl" }));
+            target, new InMemoryCatalogRepository(), new XmlExportOptions { Stylesheet = "../unsafe.xsl" }));
         CatalogRecord[] records =
         [
             new("a", "A", CatalogRecordKind.Folder) { ParentId = "b" },
             new("b", "B", CatalogRecordKind.Folder) { ParentId = "a" }
         ];
         var cycle = await Assert.ThrowsAnyAsync<XmlExportException>(() =>
-            new XmlCatalogExportPlugin(new RecordingTranslationService()).WriteAsync(target, records.ToAsyncEnumerable()));
+            new XmlCatalogExportPlugin(new RecordingTranslationService()).WriteAsync(target, new InMemoryCatalogRepository(records)));
         Assert.Contains("Circular parent relationship", cycle.Message, StringComparison.Ordinal);
         Assert.False(File.Exists(target));
     }
@@ -186,11 +187,11 @@ public sealed class ExportFormatTests : IDisposable
         var plugin = new XmlListExportPlugin();
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.WriteAsync(target, AsyncEnumerable.Empty<CatalogRecord>(), cancellationToken: cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.WriteAsync(target, new InMemoryCatalogRepository(), cancellationToken: cancellation.Token));
         Assert.False(File.Exists(target));
 
         await File.WriteAllTextAsync(target, "previous export");
-        await Assert.ThrowsAsync<IOException>(() => plugin.WriteAsync(target, AsyncEnumerable.Empty<CatalogRecord>()));
+        await Assert.ThrowsAsync<IOException>(() => plugin.WriteAsync(target, new InMemoryCatalogRepository()));
         Assert.Equal("previous export", await File.ReadAllTextAsync(target));
     }
 
@@ -207,9 +208,9 @@ public sealed class ExportFormatTests : IDisposable
         var list = new XmlListExportPlugin();
         IFileWriter catalog = new XmlCatalogExportPlugin(new RecordingTranslationService());
 
-        Assert.Contains(await list.AssessDataLossAsync("list.xml", new[] { row }.ToAsyncEnumerable()),
+        Assert.Contains(await list.AssessDataLossAsync("list.xml", new InMemoryCatalogRepository(new[] { row })),
             item => item.Name == FileFormatDataLossFields.Id);
-        Assert.Empty(await catalog.AssessDataLossAsync("catalog.xml", new[] { row }.ToAsyncEnumerable()));
+        Assert.Empty(await catalog.AssessDataLossAsync("catalog.xml", new InMemoryCatalogRepository(new[] { row })));
     }
 
     private static CatalogRecord[] BuildRecords() =>

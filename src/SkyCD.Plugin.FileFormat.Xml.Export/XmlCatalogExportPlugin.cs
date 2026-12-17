@@ -43,15 +43,16 @@ public sealed class XmlCatalogExportPlugin : IFileExporter
             CanRead: false,
             CanWrite: true);
 
-    public Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+    public Task<long> WriteAsync(string destinationPath, ICatalogReadRepository catalog,
         IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default) =>
-        WriteAsync(destinationPath, records, new XmlExportOptions(), cancellationToken);
+        WriteAsync(destinationPath, catalog, new XmlExportOptions(), cancellationToken);
 
     /// <summary>Writes the hierarchical XML document using the selected settings.</summary>
-    public async Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+    public async Task<long> WriteAsync(string destinationPath, ICatalogReadRepository catalog,
         XmlExportOptions export,
         CancellationToken cancellationToken = default)
     {
+        var records = catalog.ReadDocumentsAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         var databaseName = XmlExportRules.ResolveDatabaseName(export.DatabaseName, Path.GetFileName(destinationPath), "(database)");
         var stylesheet = XmlExportRules.ValidateStylesheet("(database)", export.Stylesheet);
