@@ -1,3 +1,4 @@
+using SkyCD.SDK.Services;
 using SkyCD.Plugin.FileFormat.Xml.Export.Export;
 using SkyCD.Plugin.FileFormat.Xml.Export.Models;
 using SkyCD.SDK.Capabilities.Catalog;
@@ -34,9 +35,10 @@ public sealed class XmlListExportPlugin : IFileExporter
             CanWrite: true);
 
     public async Task<IReadOnlyList<FileFormatDataLossItem>> AssessDataLossAsync(string fileName,
-        IAsyncEnumerable<CatalogRecord> records,
+        ICatalogReadRepository catalog,
         CancellationToken cancellationToken = default)
     {
+        var records = catalog.ReadDocumentsAsync(cancellationToken);
         var entries = await records.Select(static record => new FileFormatDataLossEntry(record.Id, record.ParentId,
                 record.Name, record.Kind.ToString(), record.Size, record.Status,
                 record.Properties.ToDictionary(static pair => pair.Key, static _ => (string?)null)))
@@ -48,15 +50,16 @@ public sealed class XmlListExportPlugin : IFileExporter
         return items;
     }
 
-    public Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+    public Task<long> WriteAsync(string destinationPath, ICatalogReadRepository catalog,
         IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default) =>
-        WriteAsync(destinationPath, records, new XmlExportOptions(), cancellationToken);
+        WriteAsync(destinationPath, catalog, new XmlExportOptions(), cancellationToken);
 
     /// <summary>Writes the flat XML document using the selected settings.</summary>
-    public async Task<long> WriteAsync(string destinationPath, IAsyncEnumerable<CatalogRecord> records,
+    public async Task<long> WriteAsync(string destinationPath, ICatalogReadRepository catalog,
         XmlExportOptions export,
         CancellationToken cancellationToken = default)
     {
+        var records = catalog.ReadDocumentsAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         var databaseName = XmlExportRules.ResolveDatabaseName(export.DatabaseName, Path.GetFileName(destinationPath), "(database)");
         var stylesheet = XmlExportRules.ValidateStylesheet("(database)", export.Stylesheet);
