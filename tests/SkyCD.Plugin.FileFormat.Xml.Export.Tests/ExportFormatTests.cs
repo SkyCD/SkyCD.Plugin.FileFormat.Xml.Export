@@ -50,11 +50,11 @@ public sealed class ExportFormatTests : IDisposable
             new("song", "song.mp3", CatalogRecordKind.File)
             {
                 Path = typedPath,
-                Properties = new Dictionary<string, object?> { ["Path"] = "/wrong-path" }
+                Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Path"] = "/wrong-path" }
             },
             new("note", "note.txt", CatalogRecordKind.File)
             {
-                Properties = new Dictionary<string, object?> { ["PaTh"] = "/property-only" }
+                Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["PaTh"] = "/property-only" }
             }
         ];
         var target = Path.Combine(workspace.FullName, "paths.xml");
@@ -100,7 +100,7 @@ public sealed class ExportFormatTests : IDisposable
         var records = BuildRecords();
         records[1] = records[1] with
         {
-            Properties = new Dictionary<string, object?> { ["Dimensions"] = dimensions, [KnownPropertyKeys.LastWriteTime] = timestamp }
+            Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Dimensions"] = dimensions, [KnownPropertyKeys.LastWriteTime] = timestamp }
         };
         var list = Path.Combine(workspace.FullName, "list.xml");
         var catalog = Path.Combine(workspace.FullName, "catalog.xml");
@@ -142,7 +142,7 @@ public sealed class ExportFormatTests : IDisposable
         var record = new CatalogRecord("track", "Track", CatalogRecordKind.File)
         {
             Size = 30,
-            Properties = new Dictionary<string, object?> { ["Display label"] = "Example" }
+            Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Display label"] = "Example" }
         };
 
         await new XmlListExportPlugin().WriteAsync(target, new InMemoryCatalogRepository(new CatalogRecord[] { record }), new XmlExportOptions
@@ -203,7 +203,7 @@ public sealed class ExportFormatTests : IDisposable
             ParentId = "root",
             Size = 2,
             Status = "tracked",
-            Properties = new Dictionary<string, object?> { ["Note"] = "test" }
+            Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Note"] = "test" }
         };
         var list = new XmlListExportPlugin();
         IFileWriter catalog = new XmlCatalogExportPlugin(new RecordingTranslationService());
