@@ -1,4 +1,5 @@
 using SkyCD.SDK.Properties;
+using SkyCD.SDK.Models;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -44,7 +45,7 @@ internal static class XmlExportRules
         "id", "nodeid", "parentid", "kind"
     };
 
-    internal static Dictionary<string, object?> ProjectRecord(CatalogRecord record)
+    internal static Dictionary<string, object?> ProjectRecord(CatalogItem record)
     {
         var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
