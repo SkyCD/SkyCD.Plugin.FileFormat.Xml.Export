@@ -1,4 +1,5 @@
 using SkyCD.Testing;
+using SkyCD.SDK.Models;
 using SkyCD.SDK.Properties;
 using System;
 using System.Collections.Generic;
@@ -41,18 +42,18 @@ public sealed class ExportFormatTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ExportsPathOnlyFromTheCatalogRecord(bool catalog)
+    public async Task ExportsPathOnlyFromTheCatalogItem(bool catalog)
     {
         IFileExporter plugin = catalog ? new XmlCatalogExportPlugin(new RecordingTranslationService()) : new XmlListExportPlugin();
         const string typedPath = "/music/song.mp3";
-        CatalogRecord[] records =
+        CatalogItem[] records =
         [
-            new("song", "song.mp3", CatalogRecordKind.File)
+            new("song", "song.mp3", CatalogItemKind.File)
             {
                 Path = typedPath,
                 Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Path"] = "/wrong-path" }
             },
-            new("note", "note.txt", CatalogRecordKind.File)
+            new("note", "note.txt", CatalogItemKind.File)
             {
                 Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["PaTh"] = "/property-only" }
             }
@@ -75,12 +76,12 @@ public sealed class ExportFormatTests : IDisposable
     [Fact]
     public async Task CatalogPreservesRootAndSiblingInputOrderWithMediaAsDisk()
     {
-        CatalogRecord[] records =
+        CatalogItem[] records =
         [
-            new("volume", "Photo Archive", CatalogRecordKind.Media) { Size = 123 },
-            new("z", "été.jpg", CatalogRecordKind.File) { ParentId = "volume", Size = 123 },
-            new("a", "ก่อน.jpg", CatalogRecordKind.File) { ParentId = "volume" },
-            new("root", "Other folder", CatalogRecordKind.Folder)
+            new("volume", "Photo Archive", CatalogItemKind.Media) { Size = 123 },
+            new("z", "été.jpg", CatalogItemKind.File) { ParentId = "volume", Size = 123 },
+            new("a", "ก่อน.jpg", CatalogItemKind.File) { ParentId = "volume" },
+            new("root", "Other folder", CatalogItemKind.Folder)
         ];
         var target = Path.Combine(workspace.FullName, "catalog.xml");
         await new XmlCatalogExportPlugin(new RecordingTranslationService()).WriteAsync(target, new InMemoryCatalogRepository(records));
@@ -139,13 +140,13 @@ public sealed class ExportFormatTests : IDisposable
     public async Task ListOptionsPreserveColumnOrderLabelsDatabaseNameAndStylesheet()
     {
         var target = Path.Combine(workspace.FullName, "selected.xml");
-        var record = new CatalogRecord("track", "Track", CatalogRecordKind.File)
+        var record = new CatalogItem("track", "Track", CatalogItemKind.File)
         {
             Size = 30,
             Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Display label"] = "Example" }
         };
 
-        await new XmlListExportPlugin().WriteAsync(target, new InMemoryCatalogRepository(new CatalogRecord[] { record }), new XmlExportOptions
+        await new XmlListExportPlugin().WriteAsync(target, new InMemoryCatalogRepository(new CatalogItem[] { record }), new XmlExportOptions
         {
             DatabaseName = "My selection",
             Stylesheet = "layout.xsl",
@@ -169,10 +170,10 @@ public sealed class ExportFormatTests : IDisposable
         var target = Path.Combine(workspace.FullName, "invalid.xml");
         await Assert.ThrowsAsync<XmlExportInvalidValueException>(() => new XmlListExportPlugin().WriteAsync(
             target, new InMemoryCatalogRepository(), new XmlExportOptions { Stylesheet = "../unsafe.xsl" }));
-        CatalogRecord[] records =
+        CatalogItem[] records =
         [
-            new("a", "A", CatalogRecordKind.Folder) { ParentId = "b" },
-            new("b", "B", CatalogRecordKind.Folder) { ParentId = "a" }
+            new("a", "A", CatalogItemKind.Folder) { ParentId = "b" },
+            new("b", "B", CatalogItemKind.Folder) { ParentId = "a" }
         ];
         var cycle = await Assert.ThrowsAnyAsync<XmlExportException>(() =>
             new XmlCatalogExportPlugin(new RecordingTranslationService()).WriteAsync(target, new InMemoryCatalogRepository(records)));
@@ -198,7 +199,7 @@ public sealed class ExportFormatTests : IDisposable
     [Fact]
     public async Task BothFormatsRetainTheirOwnDataLossRules()
     {
-        var row = new CatalogRecord("a", "A", CatalogRecordKind.File)
+        var row = new CatalogItem("a", "A", CatalogItemKind.File)
         {
             ParentId = "root",
             Size = 2,
@@ -213,10 +214,10 @@ public sealed class ExportFormatTests : IDisposable
         Assert.Empty(await catalog.AssessDataLossAsync("catalog.xml", new InMemoryCatalogRepository(new[] { row })));
     }
 
-    private static CatalogRecord[] BuildRecords() =>
+    private static CatalogItem[] BuildRecords() =>
     [
-        new("root-1", "Root Folder", CatalogRecordKind.Folder) { ChildrenCount = 1, Path = @"C:\Music" },
-        new("file-1", "Track.mp3", CatalogRecordKind.File)
+        new("root-1", "Root Folder", CatalogItemKind.Folder) { ChildrenCount = 1, Path = @"C:\Music" },
+        new("file-1", "Track.mp3", CatalogItemKind.File)
         {
             ParentId = "root-1",
             Size = 12345,

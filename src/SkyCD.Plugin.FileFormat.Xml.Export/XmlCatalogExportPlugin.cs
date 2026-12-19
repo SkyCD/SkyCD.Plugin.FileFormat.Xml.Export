@@ -1,4 +1,5 @@
 using SkyCD.SDK.Services;
+using SkyCD.SDK.Models;
 using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
 using SkyCD.Plugin.FileFormat.Xml.Export.Export;
 using SkyCD.Plugin.FileFormat.Xml.Export.Models;
@@ -43,16 +44,16 @@ public sealed class XmlCatalogExportPlugin : IFileExporter
             CanRead: false,
             CanWrite: true);
 
-    public Task<long> WriteAsync(string destinationPath, ICatalogReadRepository catalog,
-        IReadOnlyDictionary<string, object?>? metadata = null, CancellationToken cancellationToken = default) =>
+    public Task<long> WriteAsync(string destinationPath, ICatalog catalog,
+        CancellationToken cancellationToken = default) =>
         WriteAsync(destinationPath, catalog, new XmlExportOptions(), cancellationToken);
 
     /// <summary>Writes the hierarchical XML document using the selected settings.</summary>
-    public async Task<long> WriteAsync(string destinationPath, ICatalogReadRepository catalog,
+    public async Task<long> WriteAsync(string destinationPath, ICatalog catalog,
         XmlExportOptions export,
         CancellationToken cancellationToken = default)
     {
-        var records = catalog.ReadDocumentsAsync(cancellationToken);
+        var records = catalog.Items.GetAll(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         var databaseName = XmlExportRules.ResolveDatabaseName(export.DatabaseName, Path.GetFileName(destinationPath), "(database)");
         var stylesheet = XmlExportRules.ValidateStylesheet("(database)", export.Stylesheet);
@@ -109,7 +110,7 @@ public sealed class XmlCatalogExportPlugin : IFileExporter
         }
     }
 
-    private static async Task<List<CatalogNode>> BuildNodesAsync(IAsyncEnumerable<CatalogRecord> records,
+    private static async Task<List<CatalogNode>> BuildNodesAsync(IAsyncEnumerable<CatalogItem> records,
         CancellationToken cancellationToken)
     {
         var nodes = new List<CatalogNode>();
