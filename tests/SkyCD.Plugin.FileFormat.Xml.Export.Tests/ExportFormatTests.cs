@@ -1,6 +1,7 @@
+using SkyCD.SDK.FileFormats.DataLoss;
 using SkyCD.Testing;
-using SkyCD.SDK.Models;
-using SkyCD.SDK.Properties;
+using SkyCD.SDK.Database.Catalog.Items;
+using SkyCD.SDK.Database.Catalog.Properties;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -10,8 +11,9 @@ using System.Threading.Tasks;
 using System.Xml.Linq;
 using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
 using SkyCD.Plugin.FileFormat.Xml.Export.Models;
-using SkyCD.SDK.Capabilities.Catalog;
-using SkyCD.SDK.Capabilities.FileFormats;
+
+using SkyCD.SDK.FileFormats.Reading;
+using SkyCD.SDK.FileFormats.Writing;
 using Xunit;
 
 namespace SkyCD.Plugin.FileFormat.Xml.Export.Tests;
@@ -27,9 +29,9 @@ public sealed class ExportFormatTests : IDisposable
     [InlineData(false, "skycd-xml-list", "ItemList")]
     public async Task ExportsBothXmlShapesAndClosesOutput(bool catalog, string formatId, string rootName)
     {
-        IFileExporter plugin = catalog ? new XmlCatalogExportPlugin(new RecordingTranslationService()) : new XmlListExportPlugin();
+        IFileExporterCapability plugin = catalog ? new XmlCatalogExportPlugin(new RecordingTranslationService()) : new XmlListExportPlugin();
         var path = Path.Combine(workspace.FullName, "export.xml");
-        Assert.IsNotAssignableFrom<IFileReader>(plugin);
+        Assert.IsNotAssignableFrom<IFileReaderCapability>(plugin);
         Assert.Equal(formatId, plugin.SupportedFormat.FormatId);
         Assert.False(plugin.SupportedFormat.CanRead);
 
@@ -44,18 +46,18 @@ public sealed class ExportFormatTests : IDisposable
     [InlineData(false)]
     public async Task ExportsPathOnlyFromTheCatalogItem(bool catalog)
     {
-        IFileExporter plugin = catalog ? new XmlCatalogExportPlugin(new RecordingTranslationService()) : new XmlListExportPlugin();
+        IFileExporterCapability plugin = catalog ? new XmlCatalogExportPlugin(new RecordingTranslationService()) : new XmlListExportPlugin();
         const string typedPath = "/music/song.mp3";
         CatalogItem[] records =
         [
             new("song", "song.mp3", CatalogItemKind.File)
             {
                 Path = typedPath,
-                Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Path"] = "/wrong-path" }
+                Properties = new SkyCD.SDK.Database.Catalog.Properties.PropertiesCollection { ["Path"] = "/wrong-path" }
             },
             new("note", "note.txt", CatalogItemKind.File)
             {
-                Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["PaTh"] = "/property-only" }
+                Properties = new SkyCD.SDK.Database.Catalog.Properties.PropertiesCollection { ["PaTh"] = "/property-only" }
             }
         ];
         var target = Path.Combine(workspace.FullName, "paths.xml");
@@ -101,7 +103,7 @@ public sealed class ExportFormatTests : IDisposable
         var records = BuildRecords();
         records[1] = records[1] with
         {
-            Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Dimensions"] = dimensions, [KnownPropertyKeys.LastWriteTime] = timestamp }
+            Properties = new SkyCD.SDK.Database.Catalog.Properties.PropertiesCollection { ["Dimensions"] = dimensions, [KnownPropertyKeys.LastWriteTime] = timestamp }
         };
         var list = Path.Combine(workspace.FullName, "list.xml");
         var catalog = Path.Combine(workspace.FullName, "catalog.xml");
@@ -143,7 +145,7 @@ public sealed class ExportFormatTests : IDisposable
         var record = new CatalogItem("track", "Track", CatalogItemKind.File)
         {
             Size = 30,
-            Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Display label"] = "Example" }
+            Properties = new SkyCD.SDK.Database.Catalog.Properties.PropertiesCollection { ["Display label"] = "Example" }
         };
 
         await new XmlListExportPlugin().WriteAsync(target, new InMemoryCatalogRepository(new CatalogItem[] { record }), new XmlExportOptions
@@ -204,14 +206,13 @@ public sealed class ExportFormatTests : IDisposable
             ParentId = "root",
             Size = 2,
             Status = "tracked",
-            Properties = new SkyCD.SDK.Properties.PropertiesCollection { ["Note"] = "test" }
+            Properties = new SkyCD.SDK.Database.Catalog.Properties.PropertiesCollection { ["Note"] = "test" }
         };
         var list = new XmlListExportPlugin();
-        IFileWriter catalog = new XmlCatalogExportPlugin(new RecordingTranslationService());
+        IFileWriterCapability catalog = new XmlCatalogExportPlugin(new RecordingTranslationService());
 
-        Assert.Contains(await list.AssessDataLossAsync("list.xml", new InMemoryCatalogRepository(new[] { row })),
-            item => item.Name == FileFormatDataLossFields.Id);
-        Assert.Empty(await catalog.AssessDataLossAsync("catalog.xml", new InMemoryCatalogRepository(new[] { row })));
+        Assert.Equal(1, (await list.AssessDataLossAsync("list.xml", new InMemoryCatalogRepository(new[] { row })))[FileFormatDataLossCategories.EntryIds]);
+        Assert.False((await catalog.AssessDataLossAsync("catalog.xml", new InMemoryCatalogRepository(new[] { row }))).HasLoss);
     }
 
     private static CatalogItem[] BuildRecords() =>

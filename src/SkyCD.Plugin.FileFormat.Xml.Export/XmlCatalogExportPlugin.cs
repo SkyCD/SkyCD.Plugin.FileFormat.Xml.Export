@@ -1,11 +1,13 @@
-using SkyCD.SDK.Services;
-using SkyCD.SDK.Models;
+using SkyCD.SDK.FileFormats.DataLoss;
+using SkyCD.SDK.Localization;
+using SkyCD.SDK.Database.Catalog;
+using SkyCD.SDK.Database.Catalog.Items;
 using SkyCD.Plugin.FileFormat.Xml.Export.Exceptions;
 using SkyCD.Plugin.FileFormat.Xml.Export.Export;
 using SkyCD.Plugin.FileFormat.Xml.Export.Models;
-using SkyCD.SDK.Capabilities.Catalog;
-using SkyCD.SDK.Capabilities.FileFormats;
-using SkyCD.SDK.Localization;
+
+using SkyCD.SDK.FileFormats;
+using SkyCD.SDK.FileFormats.Writing;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -25,7 +27,7 @@ namespace SkyCD.Plugin.FileFormat.Xml.Export;
 /// elements. Rows stream through an <see cref="XmlWriter"/> so large catalogs are
 /// never held as an XML document in memory.
 /// </summary>
-public sealed class XmlCatalogExportPlugin : IFileExporter
+public sealed class XmlCatalogExportPlugin : IFileExporterCapability
 {
 
     public XmlCatalogExportPlugin(ITranslationService registry)
@@ -43,6 +45,15 @@ public sealed class XmlCatalogExportPlugin : IFileExporter
             MimeTypes: ["application/xml", "text/xml"],
             CanRead: false,
             CanWrite: true);
+
+    public Task<FileFormatDataLossCollection> AssessDataLossAsync(string fileName, ICatalog catalog,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var loss = new FileFormatDataLossCollection();
+        loss.Add(FileFormatDataLossCategories.CatalogMetadata, catalog.Properties.Count);
+        return Task.FromResult(loss);
+    }
 
     public Task<long> WriteAsync(string destinationPath, ICatalog catalog,
         CancellationToken cancellationToken = default) =>
